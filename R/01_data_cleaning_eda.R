@@ -25,7 +25,9 @@ library(dplyr) # data manipulation: select, filter, mutate, group_by
 
 # Read the raw file directly from the .gz archive (no need to unzip it).
 # The path is relative to the project folder, so it works on every computer.
-vienna_raw <- read.csv("data/raw/vienna_2026-09-17.csv.gz")
+# The listing id is read as text: it is too long to be stored exactly as a number
+vienna_raw <- read.csv("data/raw/vienna_2026-09-17.csv.gz",
+                       colClasses = c(id = "character"))
 
 # First look at the data
 dim(vienna_raw) # number of rows (listings) and columns (variables)
@@ -119,3 +121,97 @@ vienna_clean <- vienna_raw %>%
 nrow(vienna_clean) # number of listings left
 summary(vienna_clean$price)     # no NA, maximum below 2000
 table(vienna_clean$room_type)   # only two room types
+
+
+# -----------------------------------------------------------------------------
+# 5. CREATE NEW VARIABLES
+# -----------------------------------------------------------------------------
+
+
+# 5.1 Log of price and location rating
+vienna_clean <- vienna_clean %>%
+  mutate(
+    log_price = log(price), # natural logarithm of the price
+    rating_location = review_scores_location # shorter, clearer name
+  )
+
+summary(vienna_clean$log_price)
+summary(vienna_clean$rating_location)
+
+# Compare the two distributions side by side
+par(mfrow = c(1, 2))
+hist(vienna_clean$price, breaks = 50, main = "Price", xlab = "Price (EUR)")
+hist(vienna_clean$log_price, breaks = 50, main = "Log of price", xlab = "log(price)")
+par(mfrow = c(1,1))
+
+
+# 5.2 Numer of bathrooms, extracted from the text
+table(vienna_clean$bathrooms_text) # what values do we have?
+
+vienna_clean <- vienna_clean %>%
+  mutate(
+    # keep only digits and the decimal point "1.5 shared baths" -> 1.5
+    bathrooms = as.numeric(gsub("[^0-9.]", "", bathrooms_text)),
+    # "Half-bath" has no digit, so we set it to 0.5, half-bath usually means only a toilet and a sink
+    bathrooms = if_else(grepl("half-bath", bathrooms_text,ignore.case = TRUE),0.5, bathrooms)
+  )
+    
+#Check the result
+table(vienna_clean$bathrooms, useNA = "ifany")
+
+
+# 5.3 Number of amenities
+vienna_clean$amenities[1] # what does the text look like?
+
+# Cut the text at every ", " between two amenities, then count the pieces
+vienna_clean <- vienna_clean %>%
+  mutate(n_amenities = lengths(strsplit(amenities, '", "', fixed = TRUE)))
+
+# Check the result
+summary(vienna_clean$n_amenities)
+hist(vienna_clean$n_amenities, breaks = 40,
+      main = "Number of amenities", xlab = "Amenities per listing")
+
+
+# 5.4 Dummy variables (1 = yes, 0 = no)
+table(vienna_clean$host_is_superhost, useNA="ifany") # "t" = true, "f" = false
+
+vienna_clean <- vienna_clean %>%
+  mutate(
+    # private room (1) or entire home (0)
+    private_room = if_else(room_type == "Private room", 1, 0),
+    # bathroom shared with other people
+    shared_bath = if_else(grepl("shared", bathrooms_text, ignore.case = TRUE), 1, 0),
+    # the host has the Superhost badge
+    superhost = if_else(host_is_superhost == "t", 1, 0),
+    # the host has more than one listing in Vienna
+    multi_host = if_else(calculated_host_listings_count > 1, 1, 0)
+  )
+
+# Check the result
+table(vienna_clean$private_room)
+table(vienna_clean$shared_bath)
+table(vienna_clean$superhost)
+table(vienna_clean$multi_host)
+
+
+# 5.5 Distance to the city center (Stephansplatz), in km
+center_lat <- 48.2085
+center_lon <- 16.3731
+
+vienna_clean <- vienna_clean %>%
+  mutate(
+    #one degree of latitude is about 111.2 km
+    km_north = (latitude - center_lat) * 111.2,
+    # degrees of longitude get shorter away from the equator: cos() corrects this
+    km_east = (longitude - center_lon) * 111.2 * cos(center_lat * pi / 180),
+    # straight-line distance (Pythagoras)
+    dist_center = sqrt(km_north^2 + km_east^2)
+  )
+
+# Check the result
+summary(vienna_clean$dist_center)
+plot(vienna_clean$dist_center, vienna_clean$log_price,
+     main = "Price and distance to the center",
+     xlab = "Distance (km)", ylab = "log(price)")
+  
