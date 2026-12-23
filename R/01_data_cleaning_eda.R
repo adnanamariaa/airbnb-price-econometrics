@@ -14,9 +14,10 @@ install_if_missing <- function(packages) {
   missing <- packages[!packages %in% rownames(installed.packages())]
   if (length(missing) > 0) install.packages(missing)
 }
-install_if_missing(c("dplyr"))
+install_if_missing(c("dplyr", "caret"))
 
 library(dplyr) # data manipulation: select, filter, mutate, group_by
+library(caret) # train/test
 
 
 # -----------------------------------------------------------------------------
@@ -290,3 +291,32 @@ export_vars <- c(model_vars, "host_id", "quote_nights")
 # Check the result
 nrow(vienna_clean)
 sum(is.na(vienna_clean[, export_vars])) # must be 0
+
+
+# -----------------------------------------------------------------------------
+# 7. TRAIN / TEST SPLIT
+# -----------------------------------------------------------------------------
+# Keep only the columns needed by the team
+vienna_final <- vienna_clean %>%
+  select(all_of(export_vars))
+dim(vienna_final) # 7383 listings, 20 columns
+
+# 80% train, 20% test; the seed makes the random split reproducible
+set.seed(123)
+train_index <- createDataPartition(vienna_final$price, p=0.8, list = FALSE)
+
+train <- vienna_final[train_index, ]
+test <- vienna_final[-train_index, ]
+
+# Check the result
+dim(train)
+dim(test)
+summary(train$price) # the two price distributions should be similar
+summary(test$price)
+sum(test$id %in% train$id) # must be 0: no listing in both sets
+
+# Save the files
+# Read them with colClasses = c(id = "character", host_id = "character")
+dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
+write.csv(train, "data/processed/train.csv", row.names = FALSE)
+write.csv(test, "data/processed/test.csv", row.names = FALSE)
