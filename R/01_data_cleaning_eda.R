@@ -215,3 +215,54 @@ plot(vienna_clean$dist_center, vienna_clean$log_price,
      main = "Price and distance to the center",
      xlab = "Distance (km)", ylab = "log(price)")
   
+
+# 5.6 Shorter names for remaining variables
+vienna_clean <- vienna_clean %>%
+  mutate(
+    host_years = hosts_time_as_host_years, # full years as a host
+    rating = review_scores_rating, # overall rating (1-5)
+    rating_clean = review_scores_cleanliness, # cleanliness rating (1-5)
+    n_reviews = number_of_reviews, # total number of reviews
+    district = neighbourhood_cleansed, # Vienna district
+    # German letters are broken in the raw file: replace them with 
+    # plain letters
+    district = gsub("\u00a7", "ss", district),  # Landstrasse
+    district = gsub("\u008a", "ae", district),  # Waehring
+    district = gsub("\u009a", "oe", district),  # Doebling
+    district = gsub("\u009f", "ue", district)   # Rudolfsheim-Fuenfhaus
+  )
+
+# Check the result
+summary(vienna_clean[, c("host_years", "rating", "rating_clean", "n_reviews")])
+sort(table(vienna_clean$district), decreasing = TRUE)
+
+
+# -----------------------------------------------------------------------------
+# 6. MISSING AND IMPOSSIBLE VALUES
+# -----------------------------------------------------------------------------
+
+#The columns we keep for the models
+model_vars <- c("id", "price", "log_price",
+                "accommodates", "bedrooms", "bathrooms", "shared_bath",
+                "n_amenities", "private_room",
+                "superhost", "host_years", "rating", "rating_clean",
+                "n_reviews", "multi_host",
+                "dist_center", "district", "rating_location")
+
+# Number of missing values in each column
+colSums(is.na(vienna_clean[, model_vars]))
+
+# Number of listings with 0 bathrooms
+sum(vienna_clean$bathrooms == 0, na.rm = TRUE)
+
+# Decision: remove these 61 listings (0.8% of the data).
+# Reason: 3 have missing values; 58 report 0 bathrooms, but most of them list
+# a shower, bathtub, shampoo or soap, so the 0 is a reporting error.
+# 0 bedrooms is kept: these are usually studios.
+vienna_clean <- vienna_clean %>%
+  filter(!is.na(bedrooms), !is.na(bathrooms)) %>% # 7601 listings left
+  filter(bathrooms > 0) # 7543 listings left
+
+# Check the result
+nrow(vienna_clean)
+sum(is.na(vienna_clean[, model_vars])) # must be 0
