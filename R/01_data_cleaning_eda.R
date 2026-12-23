@@ -27,7 +27,7 @@ library(dplyr) # data manipulation: select, filter, mutate, group_by
 # The path is relative to the project folder, so it works on every computer.
 # The listing id is read as text: it is too long to be stored exactly as a number
 vienna_raw <- read.csv("data/raw/vienna_2026-09-17.csv.gz",
-                       colClasses = c(id = "character"))
+                       colClasses = c(id = "character", host_id = "character"))
 
 # First look at the data
 dim(vienna_raw) # number of rows (listings) and columns (variables)
@@ -266,3 +266,27 @@ vienna_clean <- vienna_clean %>%
 # Check the result
 nrow(vienna_clean)
 sum(is.na(vienna_clean[, model_vars])) # must be 0
+
+# 6.1 Length of stay behind each quoted price
+vienna_clean <- vienna_clean %>%
+  mutate(quote_nights = as.numeric(as.Date(price_quote_checkout_date) -
+                                     as.Date(price_quote_checkin_date)))
+
+# Check the result
+table(vienna_clean$quote_nights, useNA = "ifany")
+
+# Keep a copy with all quotes, for the robustness check (28-night limit)
+vienna_all_quotes <- vienna_clean
+
+# Decision: keep only prices quoted for at most 7 nights.
+# Reason: longer quotes have lower nightly prices, and the limit
+# matches the one used for minimum_nights.
+vienna_clean <- vienna_clean %>%
+  filter(quote_nights <= 7) # 7383 listings left
+
+# Columns for the train/test files (host_id and quote_nights: checks only)
+export_vars <- c(model_vars, "host_id", "quote_nights")
+
+# Check the result
+nrow(vienna_clean)
+sum(is.na(vienna_clean[, export_vars])) # must be 0
