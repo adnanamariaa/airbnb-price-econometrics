@@ -61,17 +61,17 @@ summary(price_num)
 # 3. EXTREME PRICES (inspection only, nothing is removed here)
 # -----------------------------------------------------------------------------
 
-#Distribution of the price
+# Distribution of the price
 hist(price_num, breaks = 100, 
      main = "Price per night, Vienna", xlab = "Price (EUR)")
 
-#The 10 highest prices
+# The 10 highest prices
 sort(price_num, decreasing = TRUE)[1:10]
 
 # Percentiles: where do the "usual" prices end
 quantile(price_num, probs = c(0.01, 0.05, 0.95, 0.99), na.rm = TRUE)
 
-#The 10 most expensive listings: what kind of places are they
+# The 10 most expensive listings: what kind of places are they
 top_10 <- vienna_raw %>%
   mutate(price_eur = price_num) %>%
   arrange(desc(price_eur)) %>%
@@ -91,33 +91,31 @@ top_10
 # 4. CLEAN THE DATA
 # -----------------------------------------------------------------------------
 
-#Each filter is a documented decision(listings left after each step)
+# Each filter is a documented decision (listings left after each step)
 
 vienna_clean <- vienna_raw %>%
-# 12982
+# 12982 listings
   # (1) price from text to number
   mutate(price = as.numeric(gsub("[$,]", "", price))) %>%
   # (2) keep listings with a price (our dependent variable)
   filter(!is.na(price)) %>%
-# 9869
+# 9869 listings left
   # (3) at least one review: evidence of real guests, rating available
   filter(number_of_reviews >= 1) %>%
-# 8607
+# 8607 listings left
   # (4) short stays only: minimum stay of at most 7 nights
   # (longer minimum stays are priced differently, close to monthly rentals);
   # missing minimum_nights is also removed
   filter(minimum_nights <= 7) %>%                                 
-# 7658
+# 7658 listings left
   # (5) drop shared rooms and hotel rooms (too few listings)
   filter(room_type %in% c("Entire home/apt", "Private room")) %>%  
-# 7607
+# 7607 listings left
   # (6) extreme prices: see the decision in section 3
   filter(price <= 2000)                                            
-# 7604
+# 7604 listings left
 
 # Check the result
 nrow(vienna_clean) # number of listings left
 summary(vienna_clean$price)     # no NA, maximum below 2000
 table(vienna_clean$room_type)   # only two room types
-
-
