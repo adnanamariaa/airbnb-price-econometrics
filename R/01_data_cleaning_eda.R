@@ -333,6 +333,13 @@ write.csv(test, "data/processed/test.csv", row.names = FALSE)
 
 
 # 8.1 Variable dictionary
+
+# Source: Inside Airbnb (insideairbnb.com), detailed listings file for Vienna
+# Collection: public Airbnb pages, collected automatically (web scraping)
+# Period: one snapshot, 17-19 September 2026 (cross-sectional data)
+# Frequency: Inside Airbnb publishes a new snapshot about every three months
+# Unit of observation: one Airbnb listing
+
 var_dictionary <- tribble(
   ~variable,         ~group,       ~type,          ~unit,     ~description,
   "id",              "Identifier", "identifier",   "-",       "Listing code",
