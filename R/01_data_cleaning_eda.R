@@ -434,3 +434,64 @@ corrplot(cor_matrix, method = "color", type = "upper", diag = FALSE,
          addCoef.col = "black", number.cex = 0.6,
          tl.col = "black", tl.cex = 0.7)
 
+
+# 8.7 Missing values in the raw data (only the columns we use)
+raw_vars <- c("price", "number_of_reviews", "minimum_nights", "room_type",
+              "accommodates", "bedrooms", "bathrooms_text", "amenities",
+              "host_is_superhost", "hosts_time_as_host_years",
+              "calculated_host_listings_count",
+              "review_scores_rating", "review_scores_cleanliness",
+              "review_scores_location", "latitude", "longitude",
+              "neighbourhood_cleansed")
+
+# A value is missing if it is NA or an empty text
+is_missing <- is.na(vienna_raw[, raw_vars]) | vienna_raw[, raw_vars] == ""
+missing_table <- data.frame(missing = colSums(is_missing),
+                            percent = round(100 * colMeans(is_missing), 1))
+missing_table[missing_table$missing > 0, ] # only columns with missing values
+
+# Are listings without a price different from the others?
+has_price <- !is.na(price_num)
+tapply(vienna_raw$number_of_reviews >= 1, has_price, mean) # share with reviews
+tapply(vienna_raw$room_type == "Entire home/apt", has_price, mean) # share of entire homes
+tapply(vienna_raw$accommodates, has_price, mean) # average capacity
+
+
+# 8.8 Cleaning steps: listings left after each filter (sections 4 and 6)
+cleaning_steps <- tribble(
+  ~step,                                  ~listings_left,
+  "Raw data",                             12982,
+  "Price available",                      9869,
+  "At least one review",                  8607,
+  "Minimum stay of at most 7 nights",     7658,
+  "Entire home or private room",          7607,
+  "Price of at most 2000 EUR",            7604,
+  "Bedrooms and bathrooms available",     7601,
+  "More than 0 bathrooms",                7543,
+  "Price quoted for at most 7 nights",    7383
+)
+cleaning_steps <- cleaning_steps %>%
+  mutate(removed = lag(listings_left) - listings_left)
+print(as.data.frame(cleaning_steps), right = FALSE)
+
+# Check the result
+min(cleaning_steps$listings_left) == nrow(vienna_final) # must be TRUE
+
+
+
+# 8.9 Transformations: how each new variable was created
+transformations <- tribble(
+  ~variable,         ~raw_column,                      ~transformation,
+  "price",           "price",                          "Text to number: removed $ and ,",
+  "log_price",       "price",                          "Natural logarithm",
+  "bathrooms",       "bathrooms_text",                 "Number taken from text; half-bath = 0.5",
+  "shared_bath",     "bathrooms_text",                 "1 if the text contains 'shared'",
+  "n_amenities",     "amenities",                      "Counted the items in the list",
+  "private_room",    "room_type",                      "1 if private room, 0 if entire home",
+  "superhost",       "host_is_superhost",              "t/f to 1/0",
+  "multi_host",      "calculated_host_listings_count", "1 if more than one listing",
+  "dist_center",     "latitude, longitude",            "Straight-line distance in km",
+  "district",        "neighbourhood_cleansed",         "Fixed the broken German letters",
+  "quote_nights",    "price_quote dates",              "Check-out date minus check-in date"
+)
+print(as.data.frame(transformations), right = FALSE)
