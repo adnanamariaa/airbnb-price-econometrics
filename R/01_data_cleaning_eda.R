@@ -14,12 +14,13 @@ install_if_missing <- function(packages) {
   missing <- packages[!packages %in% rownames(installed.packages())]
   if (length(missing) > 0) install.packages(missing)
 }
-install_if_missing(c("dplyr", "caret", "stargazer", "ggplot2"))
+install_if_missing(c("dplyr", "caret", "stargazer", "ggplot2", "corrplot"))
 
 library(dplyr) # data manipulation: select, filter, mutate, group_by
 library(caret) # train/test
 library(stargazer) # tables: descriptive statistics, regressions
 library(ggplot2) # charts
+library(corrplot) # corelation matrix plot
 
 
 # -----------------------------------------------------------------------------
@@ -270,6 +271,7 @@ vienna_clean <- vienna_clean %>%
 nrow(vienna_clean)
 sum(is.na(vienna_clean[, model_vars])) # must be 0
 
+
 # 6.1 Length of stay behind each quoted price
 vienna_clean <- vienna_clean %>%
   mutate(quote_nights = as.numeric(as.Date(price_quote_checkout_date) -
@@ -329,6 +331,7 @@ write.csv(test, "data/processed/test.csv", row.names = FALSE)
 # -----------------------------------------------------------------------------
 # All 7383 listings (vienna_final), not only the train set
 
+
 # 8.1 Variable dictionary
 var_dictionary <- tribble(
   ~variable,         ~group,       ~type,          ~unit,     ~description,
@@ -361,6 +364,7 @@ identical(var_dictionary$variable, names(vienna_final)) # must be TRUE
 table(var_dictionary$group, var_dictionary$type) # variables by group and type
 str(vienna_final) # how R stores each column
 
+
 # 8.2 Descriptive statistics
 # All numeric variables; codes, district (text) and quote_nights are left out
 desc_vars <- setdiff(names(vienna_final),
@@ -374,6 +378,7 @@ stargazer(as.data.frame(vienna_final[, desc_vars]), type = "text",
 mean(vienna_final$price > mean(vienna_final$price)) # above the average price: 0.34
 mean(vienna_final$rating >= 4.5) # rating of at least 4.5: 0.83
 
+
 # 8.3 Distribution of the price
 ggplot(vienna_final, aes(price)) +
   geom_histogram(bins = 50, fill = "navy", colour = "white") +
@@ -382,6 +387,7 @@ ggplot(vienna_final, aes(price)) +
 ggplot(vienna_final, aes(log_price)) +
   geom_histogram(bins = 50, fill = "navy", colour = "white") +
   labs(title = "Log of price", x = "log(price)", y = "Number of listings")
+
 
 # 8.4 Price by Superhost status and room type
 ggplot(vienna_final, aes(factor(superhost, labels = c("No", "Yes")), log_price)) +
@@ -395,6 +401,7 @@ ggplot(vienna_final, aes(factor(private_room, labels = c("Entire home", "Private
 # Median price (EUR) in each group
 tapply(vienna_final$price, vienna_final$superhost, median)
 tapply(vienna_final$price, vienna_final$private_room, median)
+
 
 # 8.5 Price by distance to the center and capacity
 ggplot(vienna_final, aes(dist_center, log_price)) +
@@ -412,4 +419,18 @@ dist_groups <- cut(vienna_final$dist_center, breaks = c(0, 1, 2, 3, 4, 5, 6, 8, 
 tapply(vienna_final$price, dist_groups, median)
 tapply(vienna_final$price, vienna_final$accommodates, median)
 table(vienna_final$accommodates) # listings for each capacity
+
+
+# 8.6 Correlation matrix
+# price is left out: log_price carries the same information
+cor_vars <- setdiff(desc_vars, "price")
+cor_matrix <- cor(vienna_final[, cor_vars])
+
+# Correlation of each variable with log_price, from highest to lowest
+sort(round(cor_matrix[, "log_price"], 2), decreasing = TRUE)
+
+# Plot of the whole matrix
+corrplot(cor_matrix, method = "color", type = "upper", diag = FALSE,
+         addCoef.col = "black", number.cex = 0.6,
+         tl.col = "black", tl.cex = 0.7)
 
