@@ -1,5 +1,17 @@
 # 0. SETUP
 
+required_packages <- c(
+  "dplyr", "caret", "glmnet", "ggplot2"
+)
+
+missing_packages <- required_packages[
+  !required_packages %in% rownames(installed.packages())
+]
+
+if (length(missing_packages) > 0) {
+  install.packages(missing_packages)
+}
+
 library(dplyr)
 library(caret)
 library(glmnet)
@@ -26,8 +38,6 @@ sum(is.na(train))
 sum(is.na(test))
 
 length(intersect(train$id, test$id))
-
-install.packages(c("dplyr", "caret", "glmnet"))
 
 # 3. DATA PREPARATION FOR MACHINE LEARNING
 
@@ -78,6 +88,18 @@ head(y_train)
 
 nrow(x_train) == length(y_train)
 nrow(x_test) == length(y_test)
+
+# Validate model inputs
+
+stopifnot(
+  identical(colnames(x_train), colnames(x_test)),
+  nrow(x_train) == length(y_train),
+  nrow(x_test) == length(y_test),
+  length(intersect(train$id, test$id)) == 0,
+  all(is.finite(x_train)),
+  all(is.finite(x_test)),
+  all(test$price > 0)
+)
 
 # 4. BASELINE MODEL
 
@@ -616,3 +638,340 @@ ggplot(
     fill = "Model"
   ) +
   theme_minimal()
+
+# 11. COMPARISON WITH THE ECONOMETRIC MODEL
+
+# Prepare separate datasets for the econometric model
+
+econ_train <- train
+econ_test <- test
+
+econ_train$district <- relevel(
+  factor(econ_train$district),
+  ref = "Innere Stadt"
+)
+
+econ_test$district <- factor(
+  econ_test$district,
+  levels = levels(econ_train$district)
+)
+
+# Reproduce the final econometric model from Part B
+
+econ_model <- lm(
+  log_price ~ log(accommodates) + bedrooms + bathrooms +
+    n_amenities + host_years + rating + rating_clean +
+    log(n_reviews) + log(dist_center) + rating_location +
+    shared_bath + private_room + superhost + multi_host +
+    district,
+  data = econ_train
+)
+
+summary(econ_model)
+
+# Generate econometric predictions on the test set
+
+econ_pred_log <- predict(
+  econ_model,
+  newdata = econ_test
+)
+
+length(econ_pred_log)
+
+head(econ_pred_log)
+
+# Calculate Duan's smearing factor using training residuals
+
+econ_smearing <- mean(
+  exp(residuals(econ_model))
+)
+
+econ_smearing
+
+# Convert predicted log prices back to euros
+
+econ_pred <- as.numeric(
+  exp(econ_pred_log) * econ_smearing
+)
+
+# Evaluate econometric predictions
+
+econ_metrics <- evaluate_model(
+  actual = test$price,
+  predicted = econ_pred
+)
+
+econ_metrics
+
+head(data.frame(
+  Actual = test$price,
+  Predicted = econ_pred
+))
+
+# Apply Duan's smearing correction to regularized models
+
+calculate_smearing <- function(model, x_train, y_train) {
+  
+  train_predictions <- as.numeric(
+    predict(model, newx = x_train, s = "lambda.min")
+  )
+  
+  train_residuals <- y_train - train_predictions
+  
+  mean(exp(train_residuals))
+}
+
+ridge_smearing <- calculate_smearing(
+  ridge_cv, x_train, y_train
+)
+
+lasso_smearing <- calculate_smearing(
+  lasso_cv, x_train, y_train
+)
+
+elastic_smearing <- calculate_smearing(
+  elastic_cv, x_train, y_train
+)
+
+smearing_comparison <- data.frame(
+  Model = c("Econometric", "Ridge", "Lasso", "Elastic Net"),
+  Smearing_Factor = c(
+    econ_smearing,
+    ridge_smearing,
+    lasso_smearing,
+    elastic_smearing
+  )
+)
+
+smearing_comparison
+
+# Apply smearing factors to test predictions
+
+ridge_pred_corrected <- ridge_pred * ridge_smearing
+
+lasso_pred_corrected <- lasso_pred * lasso_smearing
+
+elastic_pred_corrected <- elastic_pred * elastic_smearing
+
+ridge_metrics_corrected <- evaluate_model(
+  actual = test$price,
+  predicted = ridge_pred_corrected
+)
+
+lasso_metrics_corrected <- evaluate_model(
+  actual = test$price,
+  predicted = lasso_pred_corrected
+)
+
+elastic_metrics_corrected <- evaluate_model(
+  actual = test$price,
+  predicted = elastic_pred_corrected
+)
+
+ridge_metrics_corrected
+lasso_metrics_corrected
+elastic_metrics_corrected
+
+# Final comparison of econometric and machine learning models
+
+final_comparison <- data.frame(
+  Model = c(
+    "Baseline",
+    "Econometric",
+    "Ridge",
+    "Lasso",
+    "Elastic Net"
+  ),
+  rbind(
+    baseline_metrics,
+    econ_metrics,
+    ridge_metrics_corrected,
+    lasso_metrics_corrected,
+    elastic_metrics_corrected
+  )
+)
+
+final_comparison
+
+final_comparison_rounded <- final_comparison
+
+final_comparison_rounded[, -1] <- round(
+  final_comparison_rounded[, -1], 4
+)
+
+print(final_comparison_rounded)
+
+# Prepare final performance data for visualization
+
+final_error_plot_data <- data.frame(
+  Model = rep(final_comparison$Model, 2),
+  Metric = rep(
+    c("RMSE", "MAE"),
+    each = nrow(final_comparison)
+  ),
+  Error = c(
+    final_comparison$RMSE,
+    final_comparison$MAE
+  )
+)
+
+final_error_plot_data$Model <- factor(
+  final_error_plot_data$Model,
+  levels = final_comparison$Model
+)
+
+# Visualize final predictive performance
+
+final_error_plot <- ggplot(
+  final_error_plot_data,
+  aes(x = Model, y = Error, fill = Metric)
+) +
+  geom_col(position = "dodge") +
+  geom_text(
+    aes(label = round(Error, 2)),
+    position = position_dodge(width = 0.9),
+    vjust = -0.5,
+    size = 3.5
+  ) +
+  scale_fill_manual(
+    values = c("RMSE" = "#2563EB", "MAE" = "#0D9488")
+  ) +
+  labs(
+    title = "Econometric vs. Machine Learning Models",
+    subtitle = "Predictive performance on the test set",
+    x = "Model",
+    y = "Prediction error (EUR)",
+    fill = "Metric"
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  theme_minimal()
+
+print(final_error_plot)
+
+# 12. EXPORT RESULTS
+
+dir.create(
+  "outputs/ml",
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# Export comparison tables
+
+write.csv(
+  final_comparison,
+  "outputs/ml/final_comparison.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  regularization_comparison,
+  "outputs/ml/regularization_comparison.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  smearing_comparison,
+  "outputs/ml/smearing_comparison.csv",
+  row.names = FALSE
+)
+
+# Export actual and predicted prices
+
+final_predictions <- data.frame(
+  id = test$id,
+  Actual = test$price,
+  Baseline = baseline_pred,
+  Econometric = econ_pred,
+  Ridge = ridge_pred_corrected,
+  Lasso = lasso_pred_corrected,
+  Elastic_Net = elastic_pred_corrected
+)
+
+write.csv(
+  final_predictions,
+  "outputs/ml/final_predictions.csv",
+  row.names = FALSE
+)
+
+# Export final performance plot
+
+ggsave(
+  filename = "outputs/ml/final_comparison.png",
+  plot = final_error_plot,
+  width = 10,
+  height = 6,
+  dpi = 300,
+  bg = "white"
+)
+
+list.files("outputs/ml")
+
+# 13. INTERPRETATION AND CONCLUSIONS
+
+# 13.1. Predictive performance
+
+# All three regularized models substantially outperform
+# the naive baseline.
+
+# After applying Duan's smearing correction, the econometric
+# model achieves the lowest RMSE (74.60 EUR), MAE (42.82 EUR)
+# and MAPE (28.36%), with a test R-squared of 0.4093.
+
+# Ridge, Lasso and Elastic Net achieve very similar
+# predictive performance, with minor differences between them.
+
+
+# 13.2. Regularization and variable selection
+
+# Ridge retains all 36 predictors, while Lasso and Elastic Net
+# retain 35 predictors at lambda.min.
+
+# Both Lasso and Elastic Net shrink the coefficient of
+# districtLiesing to zero, relative to the reference district.
+
+# The selected small regularization parameters suggest
+# that strong regularization is not necessary for these models.
+
+
+# 13.3. Economic interpretation
+
+# The regularized and econometric models show consistent
+# coefficient signs for several important predictors.
+
+# Bedrooms, bathrooms, amenities and Superhost status
+# are positively associated with nightly prices.
+
+# Shared bathrooms, private rooms and distance from
+# the city centre are negatively associated with prices.
+
+# These associations should not be interpreted as causal effects.
+
+
+# 13.4. Explanatory versus predictive modelling
+
+# Classical econometric models emphasize economic interpretation
+# and statistical inference.
+
+# Regularized regression emphasizes predictive performance,
+# coefficient shrinkage and variable selection.
+
+# In this study, regularization does not outperform
+# the selected econometric model on the test set.
+
+
+# 13.5. Limitations
+
+# The econometric model includes logarithmic transformations
+# of three predictors, unlike the regularized models.
+
+# Therefore, performance differences cannot be attributed
+# exclusively to regularization.
+
+# The training and test datasets share some hosts,
+# limiting conclusions about generalization to unseen hosts.
+
+# The cross-sectional dataset does not capture seasonal changes
+# or all factors that may influence Airbnb prices.
