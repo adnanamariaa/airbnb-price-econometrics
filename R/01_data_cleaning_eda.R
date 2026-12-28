@@ -14,10 +14,13 @@ install_if_missing <- function(packages) {
   missing <- packages[!packages %in% rownames(installed.packages())]
   if (length(missing) > 0) install.packages(missing)
 }
-install_if_missing(c("dplyr", "caret"))
+install_if_missing(c("dplyr", "caret", "stargazer", "ggplot2", "corrplot"))
 
 library(dplyr) # data manipulation: select, filter, mutate, group_by
 library(caret) # train/test
+library(stargazer) # tables: descriptive statistics, regressions
+library(ggplot2) # charts
+library(corrplot) # corelation matrix plot
 
 
 # -----------------------------------------------------------------------------
@@ -268,6 +271,7 @@ vienna_clean <- vienna_clean %>%
 nrow(vienna_clean)
 sum(is.na(vienna_clean[, model_vars])) # must be 0
 
+
 # 6.1 Length of stay behind each quoted price
 vienna_clean <- vienna_clean %>%
   mutate(quote_nights = as.numeric(as.Date(price_quote_checkout_date) -
@@ -320,3 +324,181 @@ sum(test$id %in% train$id) # must be 0: no listing in both sets
 dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
 write.csv(train, "data/processed/train.csv", row.names = FALSE)
 write.csv(test, "data/processed/test.csv", row.names = FALSE)
+
+
+# -----------------------------------------------------------------------------
+# 8. EXPLORATORY DATA ANALYSIS
+# -----------------------------------------------------------------------------
+# All 7383 listings (vienna_final), not only the train set
+
+
+# 8.1 Variable dictionary
+
+# Source: Inside Airbnb (insideairbnb.com), detailed listings file for Vienna
+# Collection: public Airbnb pages, collected automatically (web scraping)
+# Period: one snapshot, 17-19 September 2026 (cross-sectional data)
+# Frequency: Inside Airbnb publishes a new snapshot about every three months
+# Unit of observation: one Airbnb listing
+
+var_dictionary <- tribble(
+  ~variable,         ~group,       ~type,          ~unit,     ~description,
+  "id",              "Identifier", "identifier",   "-",       "Listing code",
+  "price",           "Dependent",  "quantitative", "EUR",     "Price per night, entire listing",
+  "log_price",       "Dependent",  "quantitative", "log EUR", "Natural logarithm of price",
+  "accommodates",    "Property",   "quantitative", "guests",  "Maximum number of guests",
+  "bedrooms",        "Property",   "quantitative", "count",   "Number of bedrooms (0 = usually a studio)",
+  "bathrooms",       "Property",   "quantitative", "count",   "Number of bathrooms (0.5 = half-bath)",
+  "shared_bath",     "Property",   "dummy",        "0/1",     "1 = shared bathroom",
+  "n_amenities",     "Property",   "quantitative", "count",   "Number of listed amenities",
+  "private_room",    "Property",   "dummy",        "0/1",     "1 = private room, 0 = entire home",
+  "superhost",       "Host",       "dummy",        "0/1",     "1 = host has the Superhost badge",
+  "host_years",      "Host",       "quantitative", "years",   "Full years as a host",
+  "rating",          "Host",       "quantitative", "1-5",     "Overall guest rating",
+  "rating_clean",    "Host",       "quantitative", "1-5",     "Cleanliness rating",
+  "n_reviews",       "Host",       "quantitative", "count",   "Total number of reviews",
+  "multi_host",      "Host",       "dummy",        "0/1",     "1 = host has several listings in Vienna",
+  "dist_center",     "Location",   "quantitative", "km",      "Straight-line distance to Stephansplatz",
+  "district",        "Location",   "categorical",  "-",       "Vienna district (23 districts)",
+  "rating_location", "Location",   "quantitative", "1-5",     "Location rating",
+  "host_id",         "Check only", "identifier",   "-",       "Host code",
+  "quote_nights",    "Check only", "quantitative", "nights",  "Length of stay behind the quoted price"
+)
+
+# Show the whole table
+print(as.data.frame(var_dictionary), right = FALSE)
+# Check the result
+identical(var_dictionary$variable, names(vienna_final)) # must be TRUE
+table(var_dictionary$group, var_dictionary$type) # variables by group and type
+str(vienna_final) # how R stores each column
+
+
+# 8.2 Descriptive statistics
+# All numeric variables; codes, district (text) and quote_nights are left out
+desc_vars <- setdiff(names(vienna_final),
+                     c("id", "host_id", "district", "quote_nights"))
+
+stargazer(as.data.frame(vienna_final[, desc_vars]), type = "text",
+          title = "Descriptive statistics", digits = 2,
+          summary.stat = c("n", "mean", "sd", "min", "median", "max"))
+
+# Shares used in the comments
+mean(vienna_final$price > mean(vienna_final$price)) # above the average price: 0.34
+mean(vienna_final$rating >= 4.5) # rating of at least 4.5: 0.83
+
+
+# 8.3 Distribution of the price
+ggplot(vienna_final, aes(price)) +
+  geom_histogram(bins = 50, fill = "navy", colour = "white") +
+  labs(title = "Price per night", x = "Price (EUR)", y = "Number of listings")
+
+ggplot(vienna_final, aes(log_price)) +
+  geom_histogram(bins = 50, fill = "navy", colour = "white") +
+  labs(title = "Log of price", x = "log(price)", y = "Number of listings")
+
+
+# 8.4 Price by Superhost status and room type
+ggplot(vienna_final, aes(factor(superhost, labels = c("No", "Yes")), log_price)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "Price by Superhost status", x = "Superhost", y = "log(price)")
+
+ggplot(vienna_final, aes(factor(private_room, labels = c("Entire home", "Private room")), log_price)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "Price by room type", x = NULL, y = "log(price)")
+
+# Median price (EUR) in each group
+tapply(vienna_final$price, vienna_final$superhost, median)
+tapply(vienna_final$price, vienna_final$private_room, median)
+
+
+# 8.5 Price by distance to the center and capacity
+ggplot(vienna_final, aes(dist_center, log_price)) +
+  geom_point(colour = "navy", alpha = 0.2) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "red") +
+  geom_smooth(method = "loess", formula = y ~ x, colour = "orange") +
+  labs(title = "Price and distance to the center", x = "Distance (km)", y = "log(price)")
+
+ggplot(vienna_final, aes(factor(accommodates), log_price)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "Price by capacity", x = "Maximum number of guests", y = "log(price)")
+
+# Median price (EUR) by distance and by capacity
+dist_groups <- cut(vienna_final$dist_center, breaks = c(0, 1, 2, 3, 4, 5, 6, 8, 14))
+tapply(vienna_final$price, dist_groups, median)
+tapply(vienna_final$price, vienna_final$accommodates, median)
+table(vienna_final$accommodates) # listings for each capacity
+
+
+# 8.6 Correlation matrix
+# price is left out: log_price carries the same information
+cor_vars <- setdiff(desc_vars, "price")
+cor_matrix <- cor(vienna_final[, cor_vars])
+
+# Correlation of each variable with log_price, from highest to lowest
+sort(round(cor_matrix[, "log_price"], 2), decreasing = TRUE)
+
+# Plot of the whole matrix
+corrplot(cor_matrix, method = "color", type = "upper", diag = FALSE,
+         addCoef.col = "black", number.cex = 0.6,
+         tl.col = "black", tl.cex = 0.7)
+
+
+# 8.7 Missing values in the raw data (only the columns we use)
+raw_vars <- c("price", "number_of_reviews", "minimum_nights", "room_type",
+              "accommodates", "bedrooms", "bathrooms_text", "amenities",
+              "host_is_superhost", "hosts_time_as_host_years",
+              "calculated_host_listings_count",
+              "review_scores_rating", "review_scores_cleanliness",
+              "review_scores_location", "latitude", "longitude",
+              "neighbourhood_cleansed")
+
+# A value is missing if it is NA or an empty text
+is_missing <- is.na(vienna_raw[, raw_vars]) | vienna_raw[, raw_vars] == ""
+missing_table <- data.frame(missing = colSums(is_missing),
+                            percent = round(100 * colMeans(is_missing), 1))
+missing_table[missing_table$missing > 0, ] # only columns with missing values
+
+# Are listings without a price different from the others?
+has_price <- !is.na(price_num)
+tapply(vienna_raw$number_of_reviews >= 1, has_price, mean) # share with reviews
+tapply(vienna_raw$room_type == "Entire home/apt", has_price, mean) # share of entire homes
+tapply(vienna_raw$accommodates, has_price, mean) # average capacity
+
+
+# 8.8 Cleaning steps: listings left after each filter (sections 4 and 6)
+cleaning_steps <- tribble(
+  ~step,                                  ~listings_left,
+  "Raw data",                             12982,
+  "Price available",                      9869,
+  "At least one review",                  8607,
+  "Minimum stay of at most 7 nights",     7658,
+  "Entire home or private room",          7607,
+  "Price of at most 2000 EUR",            7604,
+  "Bedrooms and bathrooms available",     7601,
+  "More than 0 bathrooms",                7543,
+  "Price quoted for at most 7 nights",    7383
+)
+cleaning_steps <- cleaning_steps %>%
+  mutate(removed = lag(listings_left) - listings_left)
+print(as.data.frame(cleaning_steps), right = FALSE)
+
+# Check the result
+min(cleaning_steps$listings_left) == nrow(vienna_final) # must be TRUE
+
+
+
+# 8.9 Transformations: how each new variable was created
+transformations <- tribble(
+  ~variable,         ~raw_column,                      ~transformation,
+  "price",           "price",                          "Text to number: removed $ and ,",
+  "log_price",       "price",                          "Natural logarithm",
+  "bathrooms",       "bathrooms_text",                 "Number taken from text; half-bath = 0.5",
+  "shared_bath",     "bathrooms_text",                 "1 if the text contains 'shared'",
+  "n_amenities",     "amenities",                      "Counted the items in the list",
+  "private_room",    "room_type",                      "1 if private room, 0 if entire home",
+  "superhost",       "host_is_superhost",              "t/f to 1/0",
+  "multi_host",      "calculated_host_listings_count", "1 if more than one listing",
+  "dist_center",     "latitude, longitude",            "Straight-line distance in km",
+  "district",        "neighbourhood_cleansed",         "Fixed the broken German letters",
+  "quote_nights",    "price_quote dates",              "Check-out date minus check-in date"
+)
+print(as.data.frame(transformations), right = FALSE)
